@@ -1,5 +1,11 @@
 import streamlit as st
-from src.recommender import recommend_games
+import pandas as pd
+from src.recommender import (
+    recommend_games,
+    compare_games,
+    extract_compare_games,
+    get_top_games
+)
 
 # ==========================================
 # PAGE CONFIG
@@ -527,6 +533,14 @@ query = st.text_input(
 
 search = st.button("🚀 Recommend Games")
 
+top_n = st.slider(
+    "🎯 Number of Recommendations",
+    min_value=1,
+    max_value=10,
+    value=5,
+    step=1
+)
+
 # ==========================================
 # RESULTS
 # ==========================================
@@ -539,45 +553,125 @@ if search:
 
     else:
 
-        with st.spinner("Searching Steam library..."):
+        # ==========================
+        # COMPARISON MODE
+        # ==========================
 
-            results = recommend_games(query)
+        compare_list = extract_compare_games(query)
 
-        if len(results) == 0:
+        if len(compare_list) >= 2:
 
-            st.error("❌ No matching games found.")
+            with st.spinner("Comparing games..."):
+
+                compared_games = compare_games(compare_list)
+
+            if len(compared_games) == 0:
+
+                st.error("❌ No matching games found.")
+
+            else:
+
+                st.success(f"Comparing {len(compared_games)} game(s)")
+
+                comparison_data = []
+
+                for game in compared_games:
+
+                    comparison_data.append({
+
+                        "Game": game["Name"],
+
+                        "Genre": game["Genre"],
+
+                        "Price": format_price(game["Price"]),
+
+                        "Review": format_review(game["Review"]),
+
+                        "Discount": format_discount(game["Discount"]),
+
+                        "Release": game["Release_Date"],
+
+                        "Owners": str(game["Owners"]),
+
+                        "Peak Players": format_number(game["PeakPlayers"]),
+
+                        "Reviews": format_number(game["Reviews"]),
+
+                        "Tags": game["Tags"]
+
+                    })
+
+                comparison_df = pd.DataFrame(comparison_data)
+
+                st.markdown("## 🎮 Game Comparison")
+
+                st.dataframe(
+                    comparison_df,
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+        # ==========================
+        # RECOMMENDATION MODE
+        # ==========================
 
         else:
 
-            st.success(f"Found {len(results)} recommendation(s)!")
+            message = query.lower()
 
-            st.markdown("<br>", unsafe_allow_html=True)
+            TOP_KEYWORDS = [
+                "top",
+                "best",
+                "popular",
+                "highest rated",
+                "good"
+            ]
 
-            for game in results:
+            with st.spinner("Searching Steam library..."):
 
-                similarity = int(game["Similarity"] * 100)
+                if any(word in message for word in TOP_KEYWORDS) and "game" in message:
+                    results = get_top_games(top_n)
+                else:
+                    results = recommend_games(query, top_n)
 
-                price = format_price(game["Price"])
+            if len(results) == 0:
 
-                review = format_review(game["Review"])
+                st.error("❌ No matching games found.")
 
-                discount = format_discount(game["Discount"])
+            else:
 
-                reviews = format_number(game["Reviews"])
+                st.success(f"Found {len(results)} recommendation(s)!")
 
-                peak = format_number(game["PeakPlayers"])
+                st.markdown("<br>", unsafe_allow_html=True)
 
-                owners = str(game["Owners"])
+                for game in results:
 
-                tags = split_tags(game["Tags"])                # Build tag badges
-                tag_html = ""
+                    similarity = int(game.get("Similarity", 1.0) * 100)
 
-                for tag in tags:
-                    if tag.strip():
-                        tag_html += f'<span class="tag">{tag}</span>'
+                    price = format_price(game["Price"])
 
-                st.markdown(
-                    f"""
+                    review = format_review(game["Review"])
+
+                    discount = format_discount(game["Discount"])
+
+                    reviews = format_number(game["Reviews"])
+
+                    peak = format_number(game["PeakPlayers"])
+
+                    owners = str(game["Owners"])
+
+                    tags = split_tags(game["Tags"])
+
+                    tag_html = ""
+
+                    for tag in tags:
+
+                        if tag.strip():
+
+                            tag_html += f'<span class="tag">{tag}</span>'
+
+                    st.markdown(
+                        f"""
 <div class="game-card">
 
 <div class="game-title">
@@ -587,7 +681,6 @@ if search:
 <div class="genre">
 {genre_icon(game["Genre"])} {game["Genre"]}
 </div>
-
 <div class="metric-grid">
 
 <div class="metric">
@@ -679,15 +772,16 @@ if search:
 <div
 class="progress-fill"
 style="width:{similarity}%;">
-</div>
 
 </div>
 
 </div>
 
-                    """,
-                    unsafe_allow_html=True,
-                )
+</div>
+
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
 # ==========================================
 # FOOTER

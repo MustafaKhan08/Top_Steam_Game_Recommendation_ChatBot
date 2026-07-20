@@ -46,14 +46,71 @@ ALIASES = {
 }
 
 # ==========================================
+# CHATBOT INTENT DETECTION
+# ==========================================
+
+def extract_game_name(message):
+    """
+    Extract game name from conversational sentences.
+    """
+
+    message = message.lower().strip()
+
+    patterns = [
+        "recommend games like",
+        "recommend game like",
+        "games like",
+        "game like",
+        "similar to",
+        "recommend",
+        "suggest",
+        "show me",
+        "i like",
+        "find games like"
+    ]
+
+    for pattern in patterns:
+        if pattern in message:
+            message = message.replace(pattern, "").strip()
+
+    return message  
+
+# ==========================================
+# EXTRACT MULTIPLE GAMES FOR COMPARISON
+# ==========================================
+
+def extract_compare_games(message):
+
+    message = message.lower().strip()
+
+    # Remove "compare" if present
+    message = re.sub(r"^\s*compare\s+", "", message)
+
+    # Split on commas, vs, versus, and
+    games = re.split(r"\s*(?:,|vs\.?|versus|and)\s*", message)
+
+    # Remove blanks
+    games = [g.strip() for g in games if g.strip()]
+
+    # Remove duplicates
+    unique = []
+
+    for game in games:
+        if game not in unique:
+            unique.append(game)
+
+    return unique[:10]
+
+# ==========================================
 # QUERY PREPROCESSING
 # ==========================================
 
 def preprocess_query(query):
     query = query.lower().strip()
 
-    for alias, actual in ALIASES.items():
-        query = query.replace(alias, actual)
+    # Replace longer aliases first
+    for alias in sorted(ALIASES.keys(), key=len, reverse=True):
+        query = query.replace(alias, ALIASES[alias])
 
     query = re.sub(r"[^a-z0-9\s]", " ", query)
 
@@ -91,6 +148,7 @@ def fuzzy_correct(query):
 
 def recommend_games(query, top_n=5):
 
+    query = extract_game_name(query)
     query = preprocess_query(query)
 
     query = fuzzy_correct(query)
@@ -133,6 +191,101 @@ def recommend_games(query, top_n=5):
 
     return recommendations
 
+# ==========================================
+# MULTI GAME COMPARISON
+# ==========================================
+
+def compare_games(game_list):
+
+    comparison = []
+    used_games = set()
+
+    for game in game_list:
+
+        game = preprocess_query(game)
+        game = fuzzy_correct(game)
+
+        # 👇 Replace only this matching section
+        normalized_query = re.sub(r"[^a-z0-9]", "", game.lower())
+
+        row = games_df[
+            games_df["Name"].apply(
+                lambda x: re.sub(r"[^a-z0-9]", "", str(x).lower()) == normalized_query
+            )
+        ]
+
+        if row.empty:
+
+            row = games_df[
+                games_df["Name"].apply(
+                    lambda x: normalized_query in re.sub(r"[^a-z0-9]", "", str(x).lower())
+                )
+            ]
+
+        if row.empty:
+            continue
+
+        row = row.iloc[0]
+
+        if row["Name"] in used_games:
+            continue
+
+        used_games.add(row["Name"])
+
+        comparison.append({
+            "Name": row["Name"],
+            "Genre": row["Primary_Genre"],
+            "Price": row["Price_USD"],
+            "Review": row["Review_Score_Pct"],
+            "Owners": row["Estimated_Owners"],
+            "PeakPlayers": row["24h_Peak_Players"],
+            "Release_Date": row["Release_Date"],
+            "Discount": row["Discount_Pct"],
+            "Reviews": row["Total_Reviews"],
+            "Tags": row["All_Tags"]
+        })
+
+    return comparison
+
+# ==========================================
+# TOP GAMES
+# ==========================================
+
+def get_top_games(top_n=5):
+
+    top_df = games_df.copy()
+
+    top_df["Ranking_Score"] = (
+        top_df["Review_Score_Pct"] * 0.5 +
+        top_df["Total_Reviews"] * 0.0002 +
+        top_df["24h_Peak_Players"] * 0.001 +
+        top_df["Estimated_Owners"] * 0.000001
+    )
+
+    top_df = top_df.sort_values(
+        by="Ranking_Score",
+        ascending=False
+    )
+
+    recommendations = []
+
+    for _, game in top_df.head(top_n).iterrows():
+
+        recommendations.append({
+            "Name": game["Name"],
+            "Genre": game["Primary_Genre"],
+            "Review": game["Review_Score_Pct"],
+            "Price": game["Price_USD"],
+            "Similarity": 1.0,
+            "Release_Date": game["Release_Date"],
+            "Discount": game["Discount_Pct"],
+            "Tags": game["All_Tags"],
+            "Reviews": game["Total_Reviews"],
+            "Owners": game["Estimated_Owners"],
+            "PeakPlayers": game["24h_Peak_Players"]
+        })
+
+    return recommendations
 
 # ==========================================
 # TEST
